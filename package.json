@@ -76,7 +76,7 @@
     "@open-mercato/cache": "*",
     "@open-mercato/shared": "*",
     "@types/node": "^20.0.0",
-    "@vitest/coverage-v8": "^2.1.9",
+    "@vitest/coverage-v8": "^5.1.2",
     "conventional-changelog-conventionalcommits": "^9.3.1",
     "eslint": "^9.0.0",
     "next": "^15.0.0",
@@ -84,7 +84,7 @@
     "tsup": "^8.0.0",
     "typescript": "^5.3.0",
     "typescript-eslint": "^8.0.0",
-    "vitest": "^2.0.0"
+    "vitest": "^5.1.2"
   },
   "keywords": [
     "health-check",
