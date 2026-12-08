@@ -114,10 +114,25 @@ jobs:
           fi
           git checkout --quiet -B release "$GITHUB_SHA"
           git push --quiet origin "$GITHUB_SHA:refs/heads/release"
-          # env-ci reads the branch from GITHUB_REF, which says main on this push.
+          # env-ci reads the branch from GITHUB_REF, which says main on this push. semantic-release
+          # writes the version into package.json, tags and writes the GitHub Release; it does not
+          # publish (`npmPublish: false`), see the next step.
           GITHUB_REF=refs/heads/release npx semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # npm builds the provenance statement's source ref from GITHUB_REF, and npmjs rejects a
+      # statement whose ref differs from the signing certificate's, which is this run's
+      # refs/heads/main (E422, measured on a PR preview). So npm publishes here, with the run's
+      # own GITHUB_REF, only when the step above released a version.
+      - name: Publish to npm
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$version" = 0.0.0-development ]; then
+            echo "Nothing was released, so nothing to publish."
+            exit 0
+          fi
+          npm publish
 
   # Every non-draft PR from this repo publishes what it would ship, so a reviewer can install
   # it: <last tag>-pr.<N>.<sha> under dist-tag pr-<N>. Fork PRs get no OIDC token or
