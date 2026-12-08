@@ -59,7 +59,7 @@ jobs:
         run: npm run build
 
   # Every green merge to main releases: semantic-release reads the conventional commits since
-  # the last tag, publishes that version, tags it and writes the GitHub Release. Commits that
+  # the last tag, tags that version and writes the GitHub Release, then npm publishes it. Commits that
   # change nothing a user sees (chore/docs/refactor/test/ci) release nothing. Nothing is
   # committed back: the version lives in the tag and the registry, and package.json says
   # 0.0.0-development.
@@ -123,15 +123,22 @@ jobs:
       # npm builds the provenance statement's source ref from GITHUB_REF, and npmjs rejects a
       # statement whose ref differs from the signing certificate's, which is this run's
       # refs/heads/main (E422, measured on a PR preview). So npm publishes here, with the run's
-      # own GITHUB_REF, only when the step above released a version.
+      # own GITHUB_REF. The version comes from the release tag on this commit, not from
+      # package.json, so a re-run after a failed publish publishes the version it tagged.
       - name: Publish to npm
         run: |
           set -euo pipefail
-          version="$(node -p 'require("./package.json").version')"
-          if [ "$version" = 0.0.0-development ]; then
+          tag="$(git tag --points-at HEAD --list 'v[0-9]*' | sort -V | tail -1)"
+          if [ -z "$tag" ]; then
             echo "Nothing was released, so nothing to publish."
             exit 0
           fi
+          version="${tag#v}"
+          if npm view "$(node -p 'require("./package.json").name')@${version}" version >/dev/null 2>&1; then
+            echo "${version} is already on npm."
+            exit 0
+          fi
+          npm version "$version" --no-git-tag-version --allow-same-version
           npm publish
 
   # Every non-draft PR from this repo publishes what it would ship, so a reviewer can install
