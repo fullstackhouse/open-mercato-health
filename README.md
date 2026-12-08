@@ -238,7 +238,7 @@ Never push to `release` or open PRs against it.
 states the release its commits will cause, `!` included. On 0.x, a breaking change (`!` or a
 `BREAKING CHANGE:` note) releases a **minor**, never 1.0.0, and the release notes list it under
 BREAKING CHANGES. Mark `!` only when a consumer must change something on upgrade, and put that
-step in this README's *Upgrading* section and in the `BREAKING CHANGE:` note. An internal or
+step in this README and in the `BREAKING CHANGE:` note. An internal or
 cosmetic break is a plain `feat:`/`fix:`. Cutting 1.0.0 is a deliberate PR that removes the
 `releaseRules` entry. `package.json` says `0.0.0-development`:
 the version is the tag (`git describe --tags`) or `npm view`. Every non-draft PR publishes a
