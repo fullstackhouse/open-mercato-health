@@ -113,7 +113,18 @@ jobs:
             exit 0
           fi
           git checkout --quiet -B release "$GITHUB_SHA"
-          git push --quiet origin "$GITHUB_SHA:refs/heads/release"
+          # GITHUB_TOKEN may not point a ref at workflow files that no branch or tag tip carries:
+          # an older commit, once a newer merge changed `.github/workflows/`. The run for main's
+          # newer commit releases it instead, so that refusal is a skip, not a failure.
+          if ! out="$(git push --quiet origin "$GITHUB_SHA:refs/heads/release" 2>&1)"; then
+            echo "$out"
+            if grep -q 'refusing to allow a GitHub App to create or update workflow' <<<"$out" \
+              && [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+              echo "::notice::main has changed its workflows since $GITHUB_SHA, so this token cannot move release to it. Not releasing; the run for main's newer commit releases it."
+              exit 0
+            fi
+            exit 1
+          fi
           # env-ci reads the branch from GITHUB_REF, which says main on this push. semantic-release
           # writes the version into package.json, tags and writes the GitHub Release; it does not
           # publish (`npmPublish: false`), see the next step.
@@ -131,6 +142,12 @@ jobs:
           tag="$(git tag --points-at HEAD --list 'v[0-9]*' | sort -V | tail -1)"
           if [ -z "$tag" ]; then
             echo "Nothing was released, so nothing to publish."
+            exit 0
+          fi
+          # A re-run of an older commit after a newer release: publishing it would move npm's
+          # `latest` back. The newer version carries its commits.
+          if [ "$(git tag --list 'v[0-9]*' | sort -V | tail -1)" != "$tag" ]; then
+            echo "::notice::$tag is not the newest release. Not publishing."
             exit 0
           fi
           version="${tag#v}"
