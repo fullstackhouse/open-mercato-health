@@ -228,12 +228,19 @@ readinessProbe:
 
 ## Releasing
 
-Automatic. Every merge to `main` that changes something a user can see is released: the
-version comes from the conventional commits since the last tag (`fix`/`perf`/revert → patch,
-`feat` → minor, `!` → major), and the GitHub Release lists them.
+Automatic. When CI passes on a commit of `main`, it fast-forwards the `release` branch to that
+commit and releases every change since the last tag that a user can see: the version comes
+from the conventional commits (`fix`/`perf`/revert → patch, `feat` → minor), and the GitHub
+Release lists them. A merge during a CI run does not hold a release back; a run whose commit
+is already behind `release` releases nothing, because the newer commit's release covered it.
+Never push to `release` or open PRs against it.
 `chore`/`docs`/`refactor`/`test`/`ci` release nothing. Any merge method works; `release-commits` checks that the PR title
-states the release its commits will cause. In 0.x, a breaking change is a `feat:` with an
-upgrade note in this README, because `!` cuts 1.0.0. `package.json` says `0.0.0-development`:
+states the release its commits will cause, `!` included. On 0.x, a breaking change (`!` or a
+`BREAKING CHANGE:` note) releases a **minor**, never 1.0.0, and the release notes list it under
+BREAKING CHANGES. Mark `!` only when a consumer must change something on upgrade, and put that
+step in this README's *Upgrading* section and in the `BREAKING CHANGE:` note. An internal or
+cosmetic break is a plain `feat:`/`fix:`. Cutting 1.0.0 is a deliberate PR that removes the
+`releaseRules` entry. `package.json` says `0.0.0-development`:
 the version is the tag (`git describe --tags`) or `npm view`. Every non-draft PR publishes a
 preview under dist-tag `pr-<N>`.
 

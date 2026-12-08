@@ -7,8 +7,12 @@
 # title plus pasted commit messages of a multi-commit squash. Three rules make those agree:
 #   (a) every non-merge commit header is a conventional commit;
 #   (b) a commit whose body has a breaking-change note carries `!` in its header, so a stray
-#       "Breaking change: ..." line cannot cut a major unseen;
+#       "Breaking change: ..." line cannot ship a breaking change unseen;
 #   (c) the PR title is a conventional commit at the highest release level among the commits.
+#
+# On 0.x, `.releaserc.json` releases a breaking change as a minor, not 1.0.0. The check still
+# keeps "breaking" as its own level above minor, because the release notes list it under
+# BREAKING CHANGES, and a squash only carries that if the title has the `!` too.
 set -euo pipefail
 
 base="$1" head="$2" title="$3"
@@ -16,9 +20,9 @@ header_re='^(feat|fix|perf|revert|refactor|docs|test|chore|ci|build|style)(\([^)
 # What conventional-changelog's parser treats as a breaking note: a body line starting
 # "breaking change" / "breaking-change", in any case, after optional spaces, `*` or `|`.
 note_re='^[[:space:]|*]*breaking[ -]change[: ]'
-names=(none patch minor major)
+names=(none patch minor breaking)
 
-level() { # header -> 0 none, 1 patch, 2 minor, 3 major
+level() { # header -> 0 none, 1 patch, 2 minor, 3 breaking (a minor while on 0.x)
   # GitHub's revert button writes `Revert "<subject>"`; the conventionalcommits preset releases it
   # as a patch, so it is accepted as one.
   [[ "$1" =~ ^Revert\ \".+\"$ ]] && { echo 1; return; }
@@ -37,7 +41,7 @@ while IFS= read -r sha; do
     errors=$((errors + 1)); continue
   fi
   if [[ "$l" != 3 ]] && grep -qiE "$note_re" <<<"$body"; then
-    echo "::error::${sha:0:7} \"$subject\" has a breaking-change line in its body but no \`!\` — that line cuts a major. Add \`!\` if it is one, otherwise reword the line"
+    echo "::error::${sha:0:7} \"$subject\" has a breaking-change line in its body but no \`!\` — that line lists it under BREAKING CHANGES. Add \`!\` if consumers must change something on upgrade, otherwise reword the line"
     errors=$((errors + 1))
   fi
   (( l > max )) && max="$l"
