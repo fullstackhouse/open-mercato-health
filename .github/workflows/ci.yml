@@ -59,21 +59,31 @@ jobs:
         run: npm run build
 
   # Every green merge to main releases: semantic-release reads the conventional commits since
-  # the last tag, publishes that version, tags it and writes the GitHub Release. Commits that
+  # the last tag, tags that version and writes the GitHub Release, then npm publishes it. Commits that
   # change nothing a user sees (chore/docs/refactor/test/ci) release nothing. Nothing is
   # committed back: the version lives in the tag and the registry, and package.json says
   # 0.0.0-development.
+  #
+  # It releases from the `release` branch, not main. semantic-release only releases its
+  # branch's tip and refuses a checkout behind the remote, so releasing from main skipped every
+  # run a merge overtook, and under steady merging nothing released. Each green run
+  # fast-forwards `release` to the commit it tested instead, so only commits CI passed are
+  # released and no green run is lost. A run whose commit is already behind `release` releases
+  # nothing: the newer green commit's run released it too. If `release` ever diverges from
+  # main (main rewritten), the push fails: delete `release` and re-run.
   release:
     needs: [build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Two merges in quick succession must not compute the same next version at once.
+    # Two merges in quick succession must not compute the same next version at once. Actions
+    # keeps one pending run per group and cancels the older one; if that was the newer commit's,
+    # its changes release with the next green merge.
     concurrency:
       group: release
       cancel-in-progress: false
     permissions:
-      contents: write # tag, GitHub release
+      contents: write # the release branch, tag, GitHub release
       issues: write # release comments
       pull-requests: write # release comments
       id-token: write # npm trusted publishing + provenance
@@ -86,9 +96,69 @@ jobs:
           node-version: 24.x # npm 11, which OIDC trusted publishing needs
           registry-url: https://registry.npmjs.org
       - run: npm ci
-      - run: npx semantic-release
+      # A re-run of the commit `release` is already at goes ahead: its earlier attempt may have
+      # failed after the push.
+      - name: Release from the commit CI passed
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::notice::$GITHUB_SHA is no longer on main. Not releasing."
+            exit 0
+          fi
+          if git fetch --quiet origin refs/heads/release:refs/remotes/origin/release 2>/dev/null \
+            && [ "$(git rev-parse origin/release)" != "$GITHUB_SHA" ] \
+            && git merge-base --is-ancestor "$GITHUB_SHA" origin/release; then
+            echo "::notice::release is already past $GITHUB_SHA. Not releasing; the newer green commit's release covered it."
+            exit 0
+          fi
+          git checkout --quiet -B release "$GITHUB_SHA"
+          # GITHUB_TOKEN may not point a ref at workflow files that no branch or tag tip carries:
+          # an older commit, once a newer merge changed `.github/workflows/`. The next green run on
+          # main releases it instead, so that refusal is a skip, not a failure.
+          if ! out="$(git push --quiet origin "$GITHUB_SHA:refs/heads/release" 2>&1)"; then
+            echo "$out"
+            if grep -q 'refusing to allow a GitHub App to create or update workflow' <<<"$out" \
+              && [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+              echo "::notice::main has changed its workflows since $GITHUB_SHA, so this token cannot move release to it. Not releasing; the next green run on main releases it."
+              exit 0
+            fi
+            exit 1
+          fi
+          # env-ci reads the branch from GITHUB_REF, which says main on this push. semantic-release
+          # writes the version into package.json, tags and writes the GitHub Release; it does not
+          # publish (`npmPublish: false`), see the next step.
+          GITHUB_REF=refs/heads/release npx semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # npm builds the provenance statement's source ref from GITHUB_REF, and npmjs rejects a
+      # statement whose ref differs from the signing certificate's, which is this run's
+      # refs/heads/main (E422, measured on a PR preview). So npm publishes here, with the run's
+      # own GITHUB_REF. The version comes from the release tag on this commit, not from
+      # package.json, so a re-run after a failed publish publishes the version it tagged.
+      - name: Publish to npm
+        run: |
+          set -euo pipefail
+          tag="$(git tag --points-at HEAD --list 'v[0-9]*' | sort -V | tail -1)"
+          if [ -z "$tag" ]; then
+            echo "Nothing was released, so nothing to publish."
+            exit 0
+          fi
+          name="$(node -p 'require("./package.json").name')"
+          version="${tag#v}"
+          # A re-run of an older commit once npm has a newer version: publishing it would move `latest`
+          # back, and the newer version carries its commits.
+          latest="$(npm view "$name" dist-tags.latest 2>/dev/null || true)"
+          if [ -n "$latest" ] && [ "$(printf '%s\n' "$latest" "$version" | sort -V | tail -1)" != "$version" ]; then
+            echo "::notice::npm already has ${latest}, newer than ${version}, and it carries this commit. Not publishing."
+            exit 0
+          fi
+          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "${version} is already on npm."
+            exit 0
+          fi
+          npm version "$version" --no-git-tag-version --allow-same-version
+          npm publish
 
   # Every non-draft PR from this repo publishes what it would ship, so a reviewer can install
   # it: <last tag>-pr.<N>.<sha> under dist-tag pr-<N>. Fork PRs get no OIDC token or
